@@ -1,3 +1,5 @@
+> This local build adds automatic icon restoration. See [Auto Restore](AUTO_RESTORE.md) for usage, installation and build instructions. The original project documentation follows.
+
 <div align="center">
 
 <img src="https://github.com/s0d3s/Positioner/blob/media_storage/distribution/main/positioner_top_banner.svg" alt="Positioner header logo" height=300/>
