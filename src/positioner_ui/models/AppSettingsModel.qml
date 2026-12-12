@@ -13,5 +13,6 @@ QtObject{
 
     property bool launchOnSystemStartup: true
     property bool startMinimized: false
+    property bool autoRestore: false
     property int restoreFromSnapshotOnSystemStartup: -1 // -1 >> false; 0 <= ? >> slot ind
 }
