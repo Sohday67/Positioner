@@ -1,16 +1,18 @@
 from PySide6 import Path, QtCore
-from PySide6.QtGui import QAction, QCursor
-from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtGui import QAction
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtCore import QtMsgType
 
 import PySide6.QtWidgets as QtWidgets
 import PySide6.QtGui as QtGui
 import sys
+import zlib
 
 import version
 
 from src.qml_connections import snapshots_list_model, desktop_flags_model, app_settings_model, utils_model
 from src.logger import LogLevel, logger
+from src.auto_restore import AutoRestore
 
 def qt_message_handler(mode, context, message):
     qt_log_level_map = {
@@ -23,7 +25,7 @@ def qt_message_handler(mode, context, message):
     correct_level = qt_log_level_map.get(mode, LogLevel.DEBUG)
 
     def get_right_name_part(path: str) -> str:
-        return path.rsplit("/", 1)[-1]
+        return (path or "Qt").rsplit("/", 1)[-1]
     
     logger.opt(depth=1).log(
         correct_level,
@@ -38,26 +40,74 @@ def run_gui(start_minimized=False):
     app = QtWidgets.QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
 
+    # A second launch from Start should open the existing tray app.
+    name = f"PositionerAutoRestore-{zlib.crc32(str(ui_dir_path).lower().encode()):x}"
+    socket = QLocalSocket()
+    socket.connectToServer(name)
+    if socket.waitForConnected(250):
+        if not start_minimized:
+            socket.write(b"show")
+            socket.flush()
+            socket.waitForReadyRead(1500)
+        socket.disconnectFromServer()
+        return
+    server = QLocalServer(app)
+    server.setSocketOptions(QLocalServer.UserAccessOption)
+    if not server.listen(name):
+        logger.warning("Could not start the local window activation service")
+
     app_icon = QtGui.QIcon(str(ui_dir_path / "assets" / "favicon_positioner.ico"))
     app.setWindowIcon(app_icon)
 
-    QtGui.QFontDatabase.addApplicationFont(str(ui_dir_path / "fonts" / "Orbitron.ttf"))
-
-    engine = QQmlApplicationEngine()
-
     s_l_m = snapshots_list_model.SnapshotsListModel()
-    d_f_m = desktop_flags_model.DesktopFlagsModel()
     a_s_m = app_settings_model.AppSettingsModel()
-    a_s_m.showMainWindow = not (start_minimized or a_s_m.startMinimized)
-    a_s_m.appVersionStr = f"v{version.version}"
-    a_s_m.appHomePage = version.home_page
     utils_m = utils_model.UtilsModel()
+    watcher = AutoRestore(app, a_s_m, s_l_m)
 
-    root_context = engine.rootContext()
-    root_context.setContextProperty("snapshotsListModel", s_l_m)
-    root_context.setContextProperty("desktopFlagsModel", d_f_m)
-    root_context.setContextProperty("appSettingsModel", a_s_m)
-    root_context.setContextProperty("utilsModel", utils_m)
+    # Keep Qt Quick and its rendering resources out of the sign-in path.
+    engine = None
+    d_f_m = None
+
+    def open_window():
+        nonlocal engine, d_f_m
+        if engine is None:
+            from PySide6.QtQml import QQmlApplicationEngine
+            QtGui.QFontDatabase.addApplicationFont(str(ui_dir_path / "fonts" / "Orbitron.ttf"))
+            d_f_m = desktop_flags_model.DesktopFlagsModel()
+            s_l_m.updateSlotsState()
+            a_s_m.appVersionStr = f"v{version.version}"
+            a_s_m.appHomePage = version.home_page
+            engine = QQmlApplicationEngine()
+            ctx = engine.rootContext()
+            ctx.setContextProperty("snapshotsListModel", s_l_m)
+            ctx.setContextProperty("desktopFlagsModel", d_f_m)
+            ctx.setContextProperty("appSettingsModel", a_s_m)
+            ctx.setContextProperty("utilsModel", utils_m)
+            engine.load(ui_dir_path / "App.qml")
+            if not engine.rootObjects():
+                engine = None
+                logger.error("Could not load the Positioner window")
+                return
+        a_s_m.showMainWindow = True
+        window = engine.rootObjects()[0]
+        window.showNormal()
+        window.raise_()
+        window.requestActivate()
+
+    def receive_launch():
+        conn = server.nextPendingConnection()
+        def receive():
+            if bytes(conn.readAll()) == b"show":
+                conn.write(b"ok")
+                conn.flush()
+                open_window()
+            conn.disconnectFromServer()
+        conn.readyRead.connect(receive)
+        conn.disconnected.connect(conn.deleteLater)
+        if conn.bytesAvailable():
+            receive()
+
+    server.newConnection.connect(receive_launch)
 
     # Tray icon
 
@@ -66,10 +116,19 @@ def run_gui(start_minimized=False):
     tray.setVisible(True)
 
     menu = QtWidgets.QMenu()
+    menu.addAction("Open Positioner", open_window)
+    auto = QAction("Auto-restore Slot 1", menu)
+    auto.setCheckable(True)
+    auto.setChecked(a_s_m.autoRestore)
+    auto.triggered.connect(lambda checked: setattr(a_s_m, "autoRestore", checked))
+    a_s_m._autoRestoreSignal.connect(lambda: auto.setChecked(a_s_m.autoRestore))
+    watcher.status.connect(lambda status: tray.setToolTip("Positioner · " + status))
+    menu.addAction(auto)
+    menu.addSeparator()
 
     temp_list = [] # addAction steal ref
 
-    toggle_eye = QAction("Toggle 👁")
+    toggle_eye = QAction("Hide or show icons")
     toggle_eye.triggered.connect(lambda: s_l_m.hideShowButtonClicked())
     menu.addAction(toggle_eye)
 
@@ -79,28 +138,17 @@ def run_gui(start_minimized=False):
         temp_list.append(action)
         menu.addAction(action)
 
+    menu.addSeparator()
     quit = QAction("Quit")
     quit.triggered.connect(app.quit)
     menu.addAction(quit)
     
-    def show_main_window(reason):
-        if reason == tray.ActivationReason.Trigger:
-            setattr(a_s_m, "showMainWindow", False)
-            setattr(a_s_m, "showMainWindow", True)
-        elif reason == tray.ActivationReason.Context:
-            # Right click → show context menu
-            tray_and_menu_height = 145
-            pos = QCursor.pos()
-            pos.setY(pos.y() - tray_and_menu_height)  # slight offset
-            menu.popup(pos)
-
-    tray.activated.connect(show_main_window)
-
-    qml_file = ui_dir_path / "App.qml"
-    engine.load(qml_file)
-
-    if not engine.rootObjects():
-        sys.exit(-1)
+    tray.setContextMenu(menu)
+    tray.activated.connect(lambda reason: open_window()
+                           if reason == tray.ActivationReason.Trigger else None)
+    watcher.configure()
+    if not (start_minimized or a_s_m.startMinimized):
+        open_window()
 
     
     logger.trace("GUI prepared, entering main loop")
