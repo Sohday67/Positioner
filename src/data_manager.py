@@ -7,6 +7,7 @@ import os
 import sys
 import time
 import json
+import winreg
 
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -111,6 +112,8 @@ class AppDataSettingProperties(JSONSerializable):
     launch_on_system_startup: bool = False
     start_minimized: bool = False
     restore_from_snapshot_on_system_startup: int = -1
+    auto_restore: bool = True
+    auto_restore_layout: dict = field(default_factory=dict)
 
     def as_dict(self):
         return {prop.name: (value if (value := getattr(self, prop.name)) is not None else prop.default)
@@ -223,29 +226,31 @@ class AppData(AppDataSettingProperties, AppDataStaticProperties):
             elif attached_snap_ind == rem_snapshot_ind:
                 self.snapshots_bindings[slot_ind] = -2
 
-    def recalc_slots_state(self) -> None:
+    def recalc_slots_state(self, current_state=None) -> None:
         """
         A slot is considered active if:
          - there is at least one element
          - all existing elements are in the same places as in `current_state`
         """
         slots_state = [False for _ in self.snapshots_bindings]
-        current_state = self.get_icons_data()
+        if current_state is None:
+            current_state = self.get_icons_data()
 
         for slot_ind, attached_snap_ind in enumerate(self.snapshots_bindings):
             is_active = False
 
-            if attached_snap_ind >= 0:
-                icons_snapshot = self.snapshots_data[attached_snap_ind]\
-                    if attached_snap_ind<len(self.snapshots_data) else {}
+            if 0 <= attached_snap_ind < len(self.snapshots_data):
+                icons_snapshot = self.snapshots_data[attached_snap_ind]
 
-                is_active = True
+                is_active = False
                 icon_pidl: str
                 icon_data: Dict[str, Any]
                 for icon_pidl, icon_data in icons_snapshot.icons_snapshot.items():
                     current_icon_data = current_state.get(icon_pidl, None)
-                    if (not current_icon_data
-                            or current_icon_data.get("x", None) != icon_data.get("x", None)
+                    if not current_icon_data:
+                        continue
+                    is_active = True
+                    if (current_icon_data.get("x", None) != icon_data.get("x", None)
                             or current_icon_data.get("y", None) != icon_data.get("y", None)):
                         is_active = False
                         break
@@ -318,17 +323,15 @@ class DataManager(metaclass=Singleton):
         self._load_snapshots_data()
         self.save_manager_timer: Optional[Thread] = None
         self.save_manager_close_event = Event()
+        self._pending_snapshots = self._pending_settings = False
         logger.trace("DataManager initialized")
 
     def prepare_exit(self):
         logger.trace("DataManager preparing exit")
         if self.save_manager_timer is not None:
-            if self.save_manager_timer.is_alive() and not self.save_manager_close_event.is_set():
-                self.save_manager_close_event.set()
-                self.save_manager_timer.join()
-
-                self.save_manager_close_event.clear()
-                self._save_all_data(save_app_data=True, save_snapshots_data=True, immediately=True)
+            self.save_manager_close_event.set()
+            self.save_manager_timer.join()
+            self._save_all_data(self._pending_snapshots, self._pending_settings, immediately=True)
 
     def hide_show_button_clicked(self):
         logger.trace("DataManager hide_show_button_clicked called")
@@ -418,7 +421,7 @@ class DataManager(metaclass=Singleton):
 
         removed_snap: SnapshotData = self.snapshots_data.pop(snap_ind)
         self.app_data.snapshot_was_removed(removed_snap.snapshot_hash, snap_ind)
-        self.trigger_save(save_app_data=False)
+        self.trigger_save()
         return True
 
     def rename_snapshot(self, snap_ind: int, value: str):
@@ -449,13 +452,26 @@ class DataManager(metaclass=Singleton):
             with open(self._app_config_file, 'r') as f:
                 loaded_data = json.load(f)
 
+        if "auto_restore" not in loaded_data:
+            # Align first-run settings with the per-user installer's startup task.
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                    r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+                    command = winreg.QueryValueEx(key, "PositionerAutoRestore")[0]
+            except OSError:
+                command = ""
+            if sys.executable.lower() in command.lower():
+                loaded_data.update(launch_on_system_startup=True, start_minimized="--min" in command)
+
         self.app_data = AppData(
             on_change_trigger=self.trigger_save,
             snapshots_data=self.snapshots_data,
             **loaded_data
         )
         self.app_data.recalc_snapshots_bindings(snapshot_hashes)
-        self.app_data.recalc_slots_state()
+        # Explorer can still be starting at sign-in. Read it on the first
+        # restore check or when the window is opened.
+        self.app_data.slots_state = [False] * self.app_data.slots_count
         self.app_data.check_hide_show_button()
         logger.trace("App Data loaded into DataManager")
 
@@ -482,31 +498,30 @@ class DataManager(metaclass=Singleton):
             self.save_manager_close_event.set()
             self.save_manager_timer.join()
 
+        # A settings change must never cancel a pending snapshot write.
+        self._pending_snapshots |= save_snapshots_data
+        self._pending_settings |= save_app_data
         self.save_manager_close_event.clear()
         self.save_manager_timer = Thread(
             target=self._save_all_data,
             name="SaveDataManager",
-            args=(save_snapshots_data, save_app_data, immediately)
+            args=(self._pending_snapshots, self._pending_settings, immediately)
         )
         self.save_manager_timer.start()
 
     def _save_all_data(self, save_snapshots_data: bool,
                        save_app_data: bool,
                        immediately: bool = False):
-        time_begin = time.time()
-        if not immediately:
-            while not self.save_manager_close_event.is_set() and\
-                    time_begin + self._save_interval > time.time():
-                time.sleep(0.050)
-
-        if self.save_manager_close_event.is_set():
+        if not immediately and self.save_manager_close_event.wait(self._save_interval):
             return
 
         if save_snapshots_data:
             self._save_snapshots_data()
+            self._pending_snapshots = False
 
         if save_app_data:
             self._save_app_data()
+            self._pending_settings = False
 
         self.save_manager_close_event.set()
 
@@ -516,6 +531,7 @@ class DataManager(metaclass=Singleton):
         logger.trace("Snapshots Data saved")
 
     def _save_app_data(self):
-        with open(self._app_config_file, "w") as f:
+        with open(self._app_config_file + ".tmp", "w") as f:
             json.dump(self.app_data, f, cls=DataManagerJSONEncoder)
+        os.replace(self._app_config_file + ".tmp", self._app_config_file)
         logger.trace("App Data saved")
