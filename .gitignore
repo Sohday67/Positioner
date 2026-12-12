@@ -10,6 +10,7 @@ venv_name.txt
 translations.db*
 translation_report_project.json
 /*build*
+!build_auto.py
 /dist
 *.egg*
 src/c_part/*
