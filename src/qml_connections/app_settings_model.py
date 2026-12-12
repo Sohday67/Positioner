@@ -124,6 +124,9 @@ class AppSettingsModel(QObject):
     _startMinimizedSignal = Signal()
     startMinimized = AutorunProperty(bool)
 
+    _autoRestoreSignal = Signal()
+    autoRestore = SettingsProperty(bool)
+
     _restoreFromSnapshotOnSystemStartupSignal = Signal()
     restoreFromSnapshotOnSystemStartup = AutorunProperty(int) # TODO: change "Snapshot" to "Slot"
 
