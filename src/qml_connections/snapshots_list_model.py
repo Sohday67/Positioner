@@ -74,6 +74,8 @@ class SnapshotsListModel(QAbstractListModel):
     _isThirdSlotActiveChanged = Signal()
 
     _countChanged = Signal()
+    otherLayoutRestored = Signal()
+    layoutChanged = Signal()
 
     selectedSnapshotIndex = Property(
         int,
@@ -179,6 +181,7 @@ class SnapshotsListModel(QAbstractListModel):
 
         self._hideShowIsActiveChanged.emit()
         self.enableSlotControls = True
+        self.layoutChanged.emit()
 
     def _emitSlotsStateChange(self):
         for prop_name in self.available_slots_states:
@@ -197,6 +200,7 @@ class SnapshotsListModel(QAbstractListModel):
 
         for slot_name in self.available_slots:
             getattr(self, f"{slot_name}Changed").emit()
+        self.layoutChanged.emit()
 
     def rowCount(self, parent=QModelIndex()):
         return len(self._data.snapshots_data)
@@ -244,10 +248,15 @@ class SnapshotsListModel(QAbstractListModel):
 
     @Slot(int)
     def activateSnapshot(self, snap_ind: int):
+        if not 0 <= snap_ind < len(self._data.snapshots_data):
+            return
         self._data.activate_snapshot(
             snap_ind,
             callback_on_finish=self._emitSlotsStateChange
         )
+        if snap_ind != self._data.app_data.get_slot_binding(0):
+            self.otherLayoutRestored.emit()
+        self.layoutChanged.emit()
 
     @Slot(int)
     def restoreSnapshotFromSlot(self, slot_ind: int):
@@ -283,4 +292,7 @@ class SnapshotsListModel(QAbstractListModel):
         res = self._data._remove_snapshot(row)
         self.endRemoveRows()
         self._countChanged.emit()
+        for slot_name in self.available_slots:
+            getattr(self, f"{slot_name}Changed").emit()
+        self.layoutChanged.emit()
         return res
