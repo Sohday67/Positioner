@@ -1,6 +1,6 @@
 import QtQuick 2.15
 import "./controls"
-import QtQuick.Controls 6.2
+import QtQuick.Controls.Basic as Basic
 
 
 Window {
@@ -12,6 +12,38 @@ Window {
     visible: true
 
     signal hidden
+
+    component Option: Basic.CheckBox {
+        id: option
+        height: 23
+        padding: 0
+        spacing: 8
+        font.family: "Segoe UI"
+        font.pixelSize: 13
+        indicator: Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 15
+            height: 15
+            radius: 3
+            color: option.checked ? "#7dd6e8" : "transparent"
+            border.color: option.hovered || option.visualFocus ? "white" : "#7dd6e8"
+            Text {
+                anchors.centerIn: parent
+                font.family: "Segoe UI"
+                font.bold: true
+                font.pixelSize: 12
+                text: option.checked ? "\u2713" : ""
+                color: "#06283D"
+            }
+        }
+        contentItem: Text {
+            leftPadding: option.indicator.width + option.spacing
+            text: option.text
+            color: "#eeeeee"
+            font: option.font
+            verticalAlignment: Text.AlignVCenter
+        }
+    }
 
     Rectangle {
         id: windowOverlay
@@ -108,92 +140,67 @@ Window {
             width: 376
             height: 104
 
-            Item {
-                id: item1
-                x: 0
-                y: 0
-                width: 200
-                height: 15
-
-                CheckBox {
-                    id: launchOnStartup
-                    x: 0
-                    y: -8
-                    text: qsTr("Launch on startup")
-                    font.pixelSize: 12
-                    display: AbstractButton.TextBesideIcon
-                    tristate: false
-                    font.bold: false
-                    font.italic: false
-                    checked: mainWindow.appSettings.launchOnSystemStartup
-                    onClicked: mainWindow.appSettings.launchOnSystemStartup = checked
-                }
+            Rectangle {
+                x: 183
+                y: -5
+                width: 1
+                height: 98
+                color: "#30516a"
             }
 
-            Item {
-                id: item2
-                x: 0
-                y: 0
-                width: 200
-                height: 25
+            Option {
+                id: autoRestore
+                objectName: "autoRestore"
+                x: 200
+                y: -8
+                text: qsTr("Auto-restore Slot 1")
+                font.bold: true
+                checked: mainWindow.appSettings.autoRestore
+                onClicked: mainWindow.appSettings.autoRestore = checked
+            }
 
-                CheckBox {
-                    id: startMinimized
-                    x: 0
-                    y: 8
-                    text: qsTr("Start minimized")
-                    font.pixelSize: 12
-                    checkState: Qt.Unchecked
-                    tristate: false
-                    display: AbstractButton.TextBesideIcon
-                    font.italic: false
-                    font.bold: false
-                    checked: mainWindow.appSettings.startMinimized
-                    onClicked: mainWindow.appSettings.startMinimized = checked
-                }
+            Text {
+                x: 200
+                y: 24
+                width: 165
+                color: "#b1ccde"
+                font.family: "Segoe UI"
+                font.pixelSize: 12
+                wrapMode: Text.WordWrap
+                text: qsTr("To change your layout, turn this off, move your icons, save to Slot 1 and turn it back on.")
+            }
+
+            Option {
+                y: -8
+                text: qsTr("Launch on startup")
+                checked: mainWindow.appSettings.launchOnSystemStartup
+                onClicked: mainWindow.appSettings.launchOnSystemStartup = checked
+            }
+
+            Option {
+                y: 17
+                text: qsTr("Start minimized")
+                checked: mainWindow.appSettings.startMinimized
+                onClicked: mainWindow.appSettings.startMinimized = checked
             }
 
             Item {
                 id: restoreFromSlot
-                x: 0
-                y: 25
-                width: 190
-                height: 200
+                y: 42
+                width: 170
+                height: 50
 
-                CheckBox {
-                    id: restoreFromSnapshotOnStartup
-                    x: 0
-                    text: qsTr("Restore Snapshot on OS startup")
-                    anchors.top: parent.top
-                    font.pixelSize: 12
-                    anchors.topMargin: 0
-                    display: AbstractButton.TextBesideIcon
-                    tristate: false
-                    font.italic: false
-                    font.bold: false
+                Option {
+                    text: qsTr("Restore at startup")
                     checked: mainWindow.appSettings.restoreFromSnapshotOnSystemStartup > -1
-                    onClicked: {
-                        if (mainWindow.appSettings.restoreFromSnapshotOnSystemStartup > -1)
-                            mainWindow.appSettings.restoreFromSnapshotOnSystemStartup = -1
-                        else
-                            mainWindow.appSettings.restoreFromSnapshotOnSystemStartup = 0
-                    }
-                }
-
-                Text {
-                    id: attachedToText1
-                    x: 14
-                    y: 23
-                    color: "#eeeeee"
-                    font.pixelSize: 12
+                    onClicked: mainWindow.appSettings.restoreFromSnapshotOnSystemStartup = checked ? 0 : -1
                 }
 
                 Item {
-
                     id: slotsControlItems
                     enabled: mainWindow.appSettings.restoreFromSnapshotOnSystemStartup > -1
                     width: 80
-                    height: 45
+                    height: 50
                     anchors.top: parent.top
                     anchors.horizontalCenter: parent.horizontalCenter
 
