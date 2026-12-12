@@ -17,7 +17,7 @@ except ImportError:
     from src.logger import logger
     DEF_ENTRYPOINT_PATH = f'{sys.executable}" "{os.path.abspath(main.__file__)}'
 
-DEF_AUTORUN_KEY_NAME = version.exe_target_name
+DEF_AUTORUN_KEY_NAME = "PositionerAutoRestore"
 DEF_AUTORUN_KEY_PATH = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 
 
